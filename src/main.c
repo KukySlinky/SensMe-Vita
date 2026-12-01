@@ -63,7 +63,7 @@ void draw_delete_progress_bar(float progress) {
     // Fondo tenue de la barra (Riel)
     vita2d_draw_fill_circle(bar_x + radius, bar_y + radius, radius, RGBA8(40, 40, 50, 180));
     vita2d_draw_fill_circle(bar_x + bar_w - radius, bar_y + radius, radius, RGBA8(40, 40, 50, 180));
-    vita2d_draw_rect(bar_x + radius, bar_y, bar_w - (radius * 2.0f), bar_h, RGBA8(40, 40, 50, 180));
+    vita2d_draw_rectangle(bar_x + radius, bar_y, bar_w - (radius * 2.0f), bar_h, RGBA8(40, 40, 50, 180));
 
     // Relleno activo con cambio de color verde -> rojo
     float fill_w = bar_w * progress;
@@ -71,7 +71,7 @@ void draw_delete_progress_bar(float progress) {
         unsigned int color = get_hold_bar_color(progress);
         vita2d_draw_fill_circle(bar_x + radius, bar_y + radius, radius, color);
         vita2d_draw_fill_circle(bar_x + fill_w - radius, bar_y + radius, radius, color);
-        vita2d_draw_rect(bar_x + radius, bar_y, fill_w - (radius * 2.0f), bar_h, color);
+        vita2d_draw_rectangle(bar_x + radius, bar_y, fill_w - (radius * 2.0f), bar_h, color);
     }
 }
 
@@ -135,7 +135,7 @@ int main(int argc, char *argv[]) {
         vita2d_clear_screen();
 
         // 1. Base del carrusel y reflejos recortados a la mitad
-        vita2d_draw_rect(0, 380, SCREEN_W, 164, RGBA8(5, 5, 10, 220));
+        vita2d_draw_rectangle(0, 380, SCREEN_W, 164, RGBA8(5, 5, 10, 220));
 
         // 2. Renderizado de Box (Arte + Frame PNG transparente elevado)
         // [Aquí el motor dibuja el carrusel con física de animación lerp]
