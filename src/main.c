@@ -4,12 +4,13 @@
 #include <math.h>
 #include <vita2d.h>
 #include <psp2/ctrl.h>
+#include <psp2/io/dirent.h>
 #include <psp2/kernel/processmgr.h>
-#include <psp2/kernel/threadmgr.h>
 
 #define SCREEN_W 960
 #define SCREEN_H 544
-#define HOLD_DELETE_TIME 3.0f // 3 segundos para eliminar favorito
+#define HOLD_DELETE_TIME 3.0f
+#define MAX_ITEMS 64
 
 typedef enum {
     CAT_FAVORITES = 0,
@@ -27,17 +28,61 @@ typedef struct {
     char name[128];
     CategoryID category;
     int is_favorite;
-    uint64_t last_played_timestamp;
     vita2d_texture *cover_tex;
 } Item;
 
-// Variables de estado del launcher
+static Item g_items[MAX_ITEMS];
+static int g_item_count = 0;
+
 static int active_category_idx = CAT_GAMES;
 static int selected_item_idx = 0;
+static float current_scroll_pos = 0.0f;
+
 static float dpad_down_hold_timer = 0.0f;
 static uint64_t last_tick_time = 0;
 
-// Utilidad para cambiar de color progresivamente de Verde (0s) a Rojo (3s)
+// Texturas por defecto y marcos
+static vita2d_texture *placeholder_tex = NULL;
+
+// Escanear ux0:app/ para detectar TITLEIDs e icon0.png
+void scan_ux0_apps() {
+    SceUID dfd = sceIoDopen("ux0:app");
+    if (dfd < 0) return;
+
+    SceIoDirent dir;
+    memset(&dir, 0, sizeof(SceIoDirent));
+
+    g_item_count = 0;
+
+    while (sceIoDread(dfd, &dir) > 0 && g_item_count < MAX_ITEMS) {
+        if (SCE_S_ISDIR(dir.d_stat.st_mode)) {
+            if (strcmp(dir.d_name, ".") == 0 || strcmp(dir.d_name, "..") == 0) continue;
+
+            Item *item = &g_items[g_item_count];
+            snprintf(item->title_id, sizeof(item->title_id), "%s", dir.d_name);
+            snprintf(item->name, sizeof(item->name), "%s", dir.d_name);
+            item->category = CAT_GAMES;
+            item->is_favorite = 0;
+            item->cover_tex = NULL;
+
+            // Ruta de prueba a icon0.png del juego
+            char icon_path[128];
+            snprintf(icon_path, sizeof(icon_path), "ux0:app/%s/sce_sys/icon0.png", dir.d_name);
+
+            vita2d_texture *tex = vita2d_load_PNG_file(icon_path);
+            if (tex) {
+                item->cover_tex = tex;
+            } else {
+                item->cover_tex = placeholder_tex;
+            }
+
+            g_item_count++;
+        }
+    }
+    sceIoDclose(dfd);
+}
+
+// Utilidad para color de barra (Verde -> Rojo)
 unsigned int get_hold_bar_color(float progress) {
     if (progress < 0.0f) progress = 0.0f;
     if (progress > 1.0f) progress = 1.0f;
@@ -50,7 +95,7 @@ unsigned int get_hold_bar_color(float progress) {
     return RGBA8(r, g, b, a);
 }
 
-// Dibujar barra minimalista con bordes redondeados en la esquina inferior izquierda
+// Dibujar barra minimalista redondeada
 void draw_delete_progress_bar(float progress) {
     if (progress <= 0.0f) return;
 
@@ -60,12 +105,10 @@ void draw_delete_progress_bar(float progress) {
     float bar_h = 10.0f;
     float radius = bar_h / 2.0f;
 
-    // Fondo tenue de la barra (Riel)
     vita2d_draw_fill_circle(bar_x + radius, bar_y + radius, radius, RGBA8(40, 40, 50, 180));
     vita2d_draw_fill_circle(bar_x + bar_w - radius, bar_y + radius, radius, RGBA8(40, 40, 50, 180));
     vita2d_draw_rectangle(bar_x + radius, bar_y, bar_w - (radius * 2.0f), bar_h, RGBA8(40, 40, 50, 180));
 
-    // Relleno activo con cambio de color verde -> rojo
     float fill_w = bar_w * progress;
     if (fill_w > (radius * 2.0f)) {
         unsigned int color = get_hold_bar_color(progress);
@@ -84,43 +127,50 @@ int main(int argc, char *argv[]) {
     memset(&last_pad, 0, sizeof(SceCtrlData));
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_DIGITAL);
 
-    // Bucle principal (60 FPS)
+    // Crear textura placeholder en blanco por si no encuentra icon0.png
+    placeholder_tex = vita2d_create_empty_texture(128, 128);
+
+    // Escanear juegos instalados en ux0:app/
+    scan_ux0_apps();
+
     while (1) {
         sceCtrlPeekBufferPositive(0, &pad, 1);
 
-        // Salir al presionar START + SELECT
         if ((pad.buttons & SCE_CTRL_START) && (pad.buttons & SCE_CTRL_SELECT)) {
             break;
         }
 
-        // Cálculo de delta time para animaciones fluidas y temporizadores
         uint64_t current_time = sceKernelGetSystemTimeWide();
         float dt = (last_tick_time == 0) ? 0.016f : (float)(current_time - last_tick_time) / 1000000.0f;
         last_tick_time = current_time;
 
-        // -------------------------------------------------------------
-        // REGLAS DE INTERACCIÓN DE CONTROLES
-        // -------------------------------------------------------------
+        // Navegación izquierda / derecha en el carrusel
+        if ((pad.buttons & SCE_CTRL_RIGHT) && !(last_pad.buttons & SCE_CTRL_RIGHT)) {
+            if (selected_item_idx < g_item_count - 1) selected_item_idx++;
+        }
+        if ((pad.buttons & SCE_CTRL_LEFT) && !(last_pad.buttons & SCE_CTRL_LEFT)) {
+            if (selected_item_idx > 0) selected_item_idx--;
+        }
 
-        // 1. Cruceta ARRIBA: Marcar/Mover a Favoritos solo si estás sobre un ítem válido
+        // Cruceta Arriba: Marcar favorito
         if ((pad.buttons & SCE_CTRL_UP) && !(last_pad.buttons & SCE_CTRL_UP)) {
-            if (active_category_idx != CAT_FAVORITES) {
-                // Aquí cambia el estado en SQLite: item.is_favorite = 1
-                active_category_idx = CAT_FAVORITES; // Se activa sección Favoritos arriba
+            if (g_item_count > 0 && active_category_idx != CAT_FAVORITES) {
+                g_items[selected_item_idx].is_favorite = 1;
+                active_category_idx = CAT_FAVORITES;
             }
         }
 
-        // 2. Cruceta ABAJO (Sostenida 3 segundos): Eliminar de Favoritos
+        // Cruceta Abajo: Eliminar favorito (3 segundos)
         if (active_category_idx == CAT_FAVORITES) {
             if (pad.buttons & SCE_CTRL_DOWN) {
                 dpad_down_hold_timer += dt;
                 if (dpad_down_hold_timer >= HOLD_DELETE_TIME) {
-                    // Acción: Quitar de favoritos (is_favorite = 0)
+                    if (g_item_count > 0) g_items[selected_item_idx].is_favorite = 0;
                     dpad_down_hold_timer = 0.0f;
-                    active_category_idx = CAT_GAMES; // Regresar a Games si no quedan favoritos
+                    active_category_idx = CAT_GAMES;
                 }
             } else {
-                dpad_down_hold_timer = 0.0f; // Cancelar si se suelta antes de 3s
+                dpad_down_hold_timer = 0.0f;
             }
         } else {
             dpad_down_hold_timer = 0.0f;
@@ -128,28 +178,40 @@ int main(int argc, char *argv[]) {
 
         last_pad = pad;
 
+        // Interpolación suave del carrusel (lerp)
+        current_scroll_pos += ((float)selected_item_idx - current_scroll_pos) * 10.0f * dt;
+
         // -------------------------------------------------------------
-        // RENDERIZADO GRÁFICO (Capa por Capa)
+        // RENDERIZADO GRÁFICO
         // -------------------------------------------------------------
         vita2d_start_drawing();
         vita2d_clear_screen();
 
-        // 1. Base del carrusel y reflejos recortados a la mitad
-        vita2d_draw_rectangle(0, 380, SCREEN_W, 164, RGBA8(5, 5, 10, 220));
+        // 1. Superficie inferior de reflejos
+        vita2d_draw_rectangle(0, 360, SCREEN_W, 184, RGBA8(5, 5, 10, 240));
 
-        // 2. Renderizado de Box (Arte + Frame PNG transparente elevado)
-        // [Aquí el motor dibuja el carrusel con física de animación lerp]
+        // 2. Renderizado del Carrusel de Box + Portadas (icon0.png)
+        float center_x = SCREEN_W / 2.0f;
+        float center_y = 240.0f; // Elevada para efecto flotante
+        float spacing = 160.0f;
 
-        // 3. Indicador minimalista de eliminación (0s a 3s verde -> rojo)
-        if (dpad_down_hold_timer > 0.0f) {
-            draw_delete_progress_bar(dpad_down_hold_timer / HOLD_DELETE_TIME);
-        }
+        for (int i = 0; i < g_item_count; i++) {
+            float offset = (float)i - current_scroll_pos;
+            float x = center_x + (offset * spacing) - 64.0f; // Centrar textura de 128px
+            float scale = 1.0f - (fabsf(offset) * 0.15f);
+            if (scale < 0.6f) scale = 0.6f;
 
-        vita2d_end_drawing();
-        vita2d_swap_buffers();
-    }
+            float y = center_y - (scale * 20.0f); // Elevar la activa central
 
-    vita2d_fini();
-    sceKernelExitProcess(0);
-    return 0;
-}
+            if (x > -150.0f && x < SCREEN_W + 150.0f) {
+                Item *item = &g_items[i];
+                if (item->cover_tex) {
+                    // Capa 1: Portada (icon0.png de prueba)
+                    vita2d_draw_texture_scale(item->cover_tex, x, y, scale, scale);
+
+                    // Capa 2: Reflejo Invertido Recortado a la mitad con degradado
+                    float ref_y = y + (128.0f * scale) + 4.0f;
+                    vita2d_draw_texture_scale_tint(
+                        item->cover_tex,
+                        x, ref_y + (64.0f * scale), // Posición ajustada a la mitad
+                        scale, -scale * 0.5f,
