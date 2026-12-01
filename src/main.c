@@ -193,8 +193,8 @@ int main(int argc, char *argv[]) {
             if (x > -180.0f && x < SCREEN_W + 180.0f) {
                 Item *item = &g_items[i];
                 if (item->cover_tex) {
-                    unsigned int tex_w = vita2d_get_texture_width(item->cover_tex);
-                    unsigned int tex_h = vita2d_get_texture_height(item->cover_tex);
+                    unsigned int tex_w = vita2d_texture_get_width(item->cover_tex);
+                    unsigned int tex_h = vita2d_texture_get_height(item->cover_tex);
                     float sx = (tex_w > 0) ? (draw_size / (float)tex_w) : scale;
                     float sy = (tex_h > 0) ? (draw_size / (float)tex_h) : scale;
 
