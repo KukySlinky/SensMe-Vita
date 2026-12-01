@@ -41,10 +41,8 @@ static float current_scroll_pos = 0.0f;
 static float dpad_down_hold_timer = 0.0f;
 static uint64_t last_tick_time = 0;
 
-// Texturas por defecto y marcos
 static vita2d_texture *placeholder_tex = NULL;
 
-// Escanear ux0:app/ para detectar TITLEIDs e icon0.png
 void scan_ux0_apps() {
     SceUID dfd = sceIoDopen("ux0:app");
     if (dfd < 0) return;
@@ -65,7 +63,6 @@ void scan_ux0_apps() {
             item->is_favorite = 0;
             item->cover_tex = NULL;
 
-            // Ruta de prueba a icon0.png del juego
             char icon_path[128];
             snprintf(icon_path, sizeof(icon_path), "ux0:app/%s/sce_sys/icon0.png", dir.d_name);
 
@@ -82,7 +79,6 @@ void scan_ux0_apps() {
     sceIoDclose(dfd);
 }
 
-// Utilidad para color de barra (Verde -> Rojo)
 unsigned int get_hold_bar_color(float progress) {
     if (progress < 0.0f) progress = 0.0f;
     if (progress > 1.0f) progress = 1.0f;
@@ -95,7 +91,6 @@ unsigned int get_hold_bar_color(float progress) {
     return RGBA8(r, g, b, a);
 }
 
-// Dibujar barra minimalista redondeada
 void draw_delete_progress_bar(float progress) {
     if (progress <= 0.0f) return;
 
@@ -127,10 +122,7 @@ int main(int argc, char *argv[]) {
     memset(&last_pad, 0, sizeof(SceCtrlData));
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_DIGITAL);
 
-    // Crear textura placeholder en blanco por si no encuentra icon0.png
     placeholder_tex = vita2d_create_empty_texture(128, 128);
-
-    // Escanear juegos instalados en ux0:app/
     scan_ux0_apps();
 
     while (1) {
@@ -144,7 +136,6 @@ int main(int argc, char *argv[]) {
         float dt = (last_tick_time == 0) ? 0.016f : (float)(current_time - last_tick_time) / 1000000.0f;
         last_tick_time = current_time;
 
-        // Navegación izquierda / derecha en el carrusel
         if ((pad.buttons & SCE_CTRL_RIGHT) && !(last_pad.buttons & SCE_CTRL_RIGHT)) {
             if (selected_item_idx < g_item_count - 1) selected_item_idx++;
         }
@@ -152,7 +143,6 @@ int main(int argc, char *argv[]) {
             if (selected_item_idx > 0) selected_item_idx--;
         }
 
-        // Cruceta Arriba: Marcar favorito
         if ((pad.buttons & SCE_CTRL_UP) && !(last_pad.buttons & SCE_CTRL_UP)) {
             if (g_item_count > 0 && active_category_idx != CAT_FAVORITES) {
                 g_items[selected_item_idx].is_favorite = 1;
@@ -160,7 +150,6 @@ int main(int argc, char *argv[]) {
             }
         }
 
-        // Cruceta Abajo: Eliminar favorito (3 segundos)
         if (active_category_idx == CAT_FAVORITES) {
             if (pad.buttons & SCE_CTRL_DOWN) {
                 dpad_down_hold_timer += dt;
@@ -178,40 +167,95 @@ int main(int argc, char *argv[]) {
 
         last_pad = pad;
 
-        // Interpolación suave del carrusel (lerp)
         current_scroll_pos += ((float)selected_item_idx - current_scroll_pos) * 10.0f * dt;
 
-        // -------------------------------------------------------------
-        // RENDERIZADO GRÁFICO
-        // -------------------------------------------------------------
         vita2d_start_drawing();
         vita2d_clear_screen();
 
         // 1. Superficie inferior de reflejos
         vita2d_draw_rectangle(0, 360, SCREEN_W, 184, RGBA8(5, 5, 10, 240));
 
-        // 2. Renderizado del Carrusel de Box + Portadas (icon0.png)
+        // 2. Carrusel de Box + Portadas (icon0.png)
         float center_x = SCREEN_W / 2.0f;
-        float center_y = 240.0f; // Elevada para efecto flotante
+        float center_y = 235.0f;
         float spacing = 160.0f;
+        float base_size = 128.0f;
 
         for (int i = 0; i < g_item_count; i++) {
             float offset = (float)i - current_scroll_pos;
-            float x = center_x + (offset * spacing) - 64.0f; // Centrar textura de 128px
             float scale = 1.0f - (fabsf(offset) * 0.15f);
             if (scale < 0.6f) scale = 0.6f;
 
-            float y = center_y - (scale * 20.0f); // Elevar la activa central
+            float draw_size = base_size * scale;
+            float x = center_x + (offset * spacing) - (draw_size * 0.5f);
+            float y = center_y - (scale * 20.0f);
 
-            if (x > -150.0f && x < SCREEN_W + 150.0f) {
+            if (x > -180.0f && x < SCREEN_W + 180.0f) {
                 Item *item = &g_items[i];
                 if (item->cover_tex) {
-                    // Capa 1: Portada (icon0.png de prueba)
-                    vita2d_draw_texture_scale(item->cover_tex, x, y, scale, scale);
+                    unsigned int tex_w = vita2d_get_texture_width(item->cover_tex);
+                    unsigned int tex_h = vita2d_get_texture_height(item->cover_tex);
+                    float sx = (tex_w > 0) ? (draw_size / (float)tex_w) : scale;
+                    float sy = (tex_h > 0) ? (draw_size / (float)tex_h) : scale;
 
-                    // Capa 2: Reflejo Invertido Recortado a la mitad con degradado
-                    float ref_y = y + (128.0f * scale) + 4.0f;
-                    vita2d_draw_texture_scale_tint(
-                        item->cover_tex,
-                        x, ref_y + (64.0f * scale), // Posición ajustada a la mitad
-                        scale, -scale * 0.5f,
+                    // Capa 1: Portada elevada
+                    vita2d_draw_texture_scale(item->cover_tex, x, y, sx, sy);
+
+                    // Capa 2: Reflejo invertido recortado al 50% con degradado
+                    float ref_gap = 6.0f * scale;
+                    float ref_h = draw_size * 0.45f;
+                    float ref_top = y + draw_size + ref_gap;
+                    int src_ref_h = (int)(tex_h * 0.45f);
+
+                    if (src_ref_h > 0) {
+                        vita2d_draw_texture_part_scale(
+                            item->cover_tex,
+                            x,
+                            ref_top + ref_h,
+                            0,
+                            0,
+                            (int)tex_w,
+                            src_ref_h,
+                            sx,
+                            -sy
+                        );
+
+                        // Degradado progresivo sobre el reflejo hacia el fondo oscuro
+                        int steps = 6;
+                        float step_h = ref_h / (float)steps;
+                        for (int s = 0; s < steps; s++) {
+                            float t = (float)(s + 1) / (float)steps;
+                            unsigned char alpha = (unsigned char)(40.0f + (t * 215.0f));
+                            vita2d_draw_rectangle(
+                                x,
+                                ref_top + (s * step_h),
+                                draw_size,
+                                step_h + 1.0f,
+                                RGBA8(5, 5, 10, alpha)
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Indicador de eliminación (0s a 3s verde -> rojo)
+        if (dpad_down_hold_timer > 0.0f) {
+            draw_delete_progress_bar(dpad_down_hold_timer / HOLD_DELETE_TIME);
+        }
+
+        vita2d_end_drawing();
+        vita2d_swap_buffers();
+    }
+
+    for (int i = 0; i < g_item_count; i++) {
+        if (g_items[i].cover_tex && g_items[i].cover_tex != placeholder_tex) {
+            vita2d_free_texture(g_items[i].cover_tex);
+        }
+    }
+    if (placeholder_tex) vita2d_free_texture(placeholder_tex);
+
+    vita2d_fini();
+    sceKernelExitProcess(0);
+    return 0;
+}
