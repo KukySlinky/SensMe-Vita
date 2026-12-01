@@ -1,0 +1,29 @@
+name: Build PS Vita VPK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: vitasdk/vitasdk:latest
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Build VPK with VitaSDK
+      run: |
+        mkdir -p build
+        cd build
+        cmake ..
+        make
+
+    - name: Upload VPK Artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: SensMe-Launcher-VPK
+        path: build/*.vpk
