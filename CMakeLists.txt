@@ -22,7 +22,6 @@ add_executable(SensMeVitaLauncher ${SOURCES})
 
 target_link_libraries(SensMeVitaLauncher
   vita2d
-  sqlite3
   png
   jpeg
   z
